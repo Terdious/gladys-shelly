@@ -299,3 +299,63 @@ describe('RGBW white channel and profile changes (issue #4)', () => {
     assert.deepEqual(staleFeatures(asCover, asCover), []);
   });
 });
+
+describe('camera:N (Shelly Cam S1CM)', () => {
+  // Trimmed from a real S1CM `Shelly.GetStatus`.
+  const CAMERA = {
+    ble: {},
+    'camera:0': {
+      id: 0,
+      arm: true,
+      privacy: false,
+      streamer: 'running',
+      motion: false,
+      streams: 1,
+      vision: { state: 'night' },
+    },
+    cloud: { connected: false },
+    'storage:0': { id: 0, fs_free: 31078006784, fs_size: 31089721344, present: true },
+    sys: { mac: '6CA613788571' },
+    wifi: { rssi: -73 },
+  };
+
+  it('exposes the motion detection as a motion sensor', () => {
+    assert.deepEqual(keysOf(CAMERA), [
+      'camera:0:arm',
+      'camera:0:image',
+      'camera:0:motion',
+      'camera:0:privacy',
+    ]);
+    const spec = buildFeatureSpecs(CAMERA).find((s) => s.key === 'camera:0:motion');
+    assert.equal(spec.category, 'motion-sensor');
+    assert.equal(spec.name, 'Motion');
+    assert.equal(stateOf(CAMERA, 'camera:0:motion'), 0);
+    assert.equal(
+      stateOf({ 'camera:0': { ...CAMERA['camera:0'], motion: true } }, 'camera:0:motion'),
+      1,
+    );
+  });
+
+  it('exposes arm and privacy as writable switches', () => {
+    const specs = buildFeatureSpecs(CAMERA);
+    for (const key of ['camera:0:arm', 'camera:0:privacy']) {
+      const spec = specs.find((s) => s.key === key);
+      assert.equal(spec.category, 'switch');
+      assert.equal(spec.read_only, false);
+    }
+    assert.equal(stateOf(CAMERA, 'camera:0:arm'), 1);
+    assert.equal(stateOf(CAMERA, 'camera:0:privacy'), 0);
+  });
+
+  it('sends Camera.Set with only the toggled field', () => {
+    const disarm = buildCommand({ family: 'camera', index: 0, suffix: 'arm' }, 0);
+    assert.deepEqual(disarm.rpc, { method: 'Camera.Set', params: { id: 0, arm: false } });
+    assert.equal(disarm.state, 0);
+    assert.equal(disarm.cloud, undefined);
+    const privacy = buildCommand({ family: 'camera', index: 0, suffix: 'privacy' }, 1);
+    assert.deepEqual(privacy.rpc, { method: 'Camera.Set', params: { id: 0, privacy: true } });
+    assert.equal(privacy.state, 1);
+    // Motion is a measurement, never a command.
+    assert.equal(buildCommand({ family: 'camera', index: 0, suffix: 'motion' }, 1), undefined);
+  });
+});

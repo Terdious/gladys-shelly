@@ -31,6 +31,9 @@ function sha256(value) {
  * @param {object[]} [options.components] entries served by `Shelly.GetComponents`,
  *   paginated like a real device (`pageSize` per call)
  * @param {number} [options.pageSize] `Shelly.GetComponents` page size
+ * @param {object[]} [options.storageItems] items served by `Storage.List` (camera)
+ * @param {Object<string, Buffer>} [options.files] files served by `GET <path>`
+ *   (camera media), behind the same digest authentication as RPC
  * @param {boolean} [options.hideVirtual] leave the virtual components out of
  *   `Shelly.GetStatus`, like the firmware of a real ST1820: their values are
  *   then only served by `Shelly.GetComponents`
@@ -66,8 +69,11 @@ export async function startFakeShelly({
   components = [],
   pageSize = 10,
   hideVirtual = false,
+  storageItems = [],
+  files = {},
 } = {}) {
   const calls = [];
+  const fileDownloads = [];
   const gen1Calls = [];
   const nonce = randomBytes(8).toString('hex');
   const realm = info.id;
@@ -135,12 +141,16 @@ export async function startFakeShelly({
         return;
       }
 
-      if (req.method !== 'POST' || req.url !== '/rpc') {
-        respond({ error: 'not found' }, 404);
-        return;
-      }
-
-      if (password) {
+      /**
+       * Check the SHA-256 digest of a request, answering the 401 challenge
+       * when it is missing or wrong. True when the request may proceed.
+       * @param {string} uri the request path the digest was computed for
+       * @returns {boolean} whether the request is authorized
+       */
+      const authorize = (uri) => {
+        if (!password) {
+          return true;
+        }
         const header = req.headers.authorization || '';
         const expectedHa1 = sha256(`admin:${realm}:${password}`);
         const params = Object.fromEntries(
@@ -152,15 +162,37 @@ export async function startFakeShelly({
         const expected =
           params.nc && params.cnonce
             ? sha256(
-                `${expectedHa1}:${nonce}:${params.nc}:${params.cnonce}:auth:${sha256('POST:/rpc')}`,
+                `${expectedHa1}:${nonce}:${params.nc}:${params.cnonce}:auth:${sha256(`${req.method}:${uri}`)}`,
               )
             : null;
         if (!header.startsWith('Digest ') || params.response !== expected) {
           respond({ error: 'unauthorized' }, 401, {
             'www-authenticate': `Digest qop="auth", realm="${realm}", nonce="${nonce}", algorithm=SHA-256`,
           });
+          return false;
+        }
+        return true;
+      };
+
+      // --- Camera media: the files `Storage.List` points at ------------------
+      if (req.method === 'GET' && req.url in files) {
+        if (!authorize(req.url)) {
           return;
         }
+        fileDownloads.push(req.url);
+        res.statusCode = 200;
+        res.setHeader('content-type', 'image/jpeg');
+        res.end(files[req.url]);
+        return;
+      }
+
+      if (req.method !== 'POST' || req.url !== '/rpc') {
+        respond({ error: 'not found' }, 404);
+        return;
+      }
+
+      if (!authorize('/rpc')) {
+        return;
       }
 
       const request = JSON.parse(body);
@@ -201,6 +233,11 @@ export async function startFakeShelly({
             offset,
             total: components.length,
           },
+        });
+      } else if (request.method === 'Storage.List') {
+        respond({
+          id: request.id,
+          result: { offset: 0, limit: 100, items: storageItems },
         });
       } else if (request.method === 'Number.Set' || request.method === 'Boolean.Set') {
         const family = request.method === 'Number.Set' ? 'number' : 'boolean';
@@ -301,6 +338,8 @@ export async function startFakeShelly({
     gen1Calls,
     /** The mutable Gen1 `/status` document, so a test can move a value. */
     gen1Status,
+    /** Every media file path downloaded over HTTP, in order. */
+    fileDownloads,
     /** Every RPC request the device received over the WebSocket, in order. */
     wsCalls,
     /** Number of WebSocket clients currently connected. */

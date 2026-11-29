@@ -144,6 +144,8 @@ export const COMPONENT = {
   CONTACT: 'contact',
   /** Illuminance (Door/Window, Gen2+ illuminance component): `lux`. */
   ILLUMINANCE: 'illuminance',
+  /** Camera (Shelly Cam S1CM): `motion`, `arm`, `privacy`. */
+  CAMERA: 'camera',
   /** Three-phase energy meter (Pro 3EM): instantaneous values. */
   EM: 'em',
   /** Three-phase energy meter: cumulated energy counters. */

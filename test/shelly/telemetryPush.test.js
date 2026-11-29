@@ -48,8 +48,14 @@ describe('telemetry with the real-time push channel', () => {
     };
 
     const gladys = {
+      devices: [gladysDevice],
       async getDevices() {
         return [gladysDevice];
+      },
+      // Recorded in the same timeline as the states, so a test can check
+      // which one Gladys received first.
+      async publishCameraImage(deviceExternalId, image) {
+        published.push({ camera_image: deviceExternalId, image });
       },
       async publishStates(states) {
         published.push(...states);
@@ -112,6 +118,123 @@ describe('telemetry with the real-time push channel', () => {
     );
     // This is the whole point of #2: 30 s of latency becomes ~1 s.
     assert.equal(state.state, 1);
+  });
+
+  it('publishes a short camera motion pulse that the real-time window would swallow', async () => {
+    // Recorded on a real S1CM: motion true, then false 3 s later, well inside
+    // the default 5 s real-time window.
+    const device = await startFakeShelly({
+      info: { id: 'shellycamera-6ca613788571', mac: '6CA613788571', gen: 3 },
+      status: {
+        'camera:0': { id: 0, arm: true, privacy: false, motion: false, streams: 1 },
+        sys: {},
+      },
+    });
+    devices.push(device);
+    const { telemetry, published } = engineFor(device);
+
+    await telemetry.refreshValues();
+    await waitFor(() => telemetry.wsHub.isLive('shellycamera-6ca613788571'));
+    published.length = 0;
+
+    const motionId = featureId(device, 'camera:0:motion');
+    device.push({ 'camera:0': { motion: true }, 'camerazone:200': { motion: true } });
+    await waitFor(() => published.some((s) => s.device_feature_external_id === motionId));
+    device.push({ 'camera:0': { motion: false }, 'camerazone:200': { motion: false } });
+    await waitFor(
+      () => published.filter((s) => s.device_feature_external_id === motionId).length === 2,
+      { timeout: 2000 },
+    );
+
+    // Both edges, in order, long before the 5 s window would have flushed.
+    assert.deepEqual(
+      published.filter((s) => s.device_feature_external_id === motionId).map((s) => s.state),
+      [1, 0],
+    );
+  });
+
+  describe('camera thumbnails', () => {
+    // From a real S1CM: the recording is only listed once the clip is done,
+    // and its thumbnail only exists as its `thumbnail_url`.
+    const RECORDING = {
+      media_id: '01a23c3b-018b-7267-bcc7-5220dd35ca2b',
+      type: 'video',
+      ts: 1796306829.707,
+      duration: 20,
+      trigger: { component: 'camerazone:200', event: 'motion_detected', ts: 1796306829 },
+      url: '/storage/01a23c3b-018b-7267-bcc7-5220dd35ca2b/b930/MOV_20261203_140709707.mp4',
+      thumbnail_url:
+        '/storage/01a23c3b-018b-7267-bcc7-5220dd35ca2b/1098/IMG_20261203_140709707.jpg',
+    };
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 8, 7, 0xff, 0xd9]);
+    const IMAGE = `image/jpg;base64,${JPEG.toString('base64')}`;
+    const mediaReady = (mediaId, mimeType) => ({
+      events: [
+        {
+          component: 'camera:0',
+          event: 'media_ready',
+          rec_id: '01a23c3b-018b-71cf-9aa4-6d0ab62d800e',
+          media_id: mediaId,
+          mime_type: mimeType,
+          ts: RECORDING.ts,
+        },
+      ],
+    });
+
+    /** A camera holding one finished recording, behind a password. */
+    async function startCamera() {
+      const device = await startFakeShelly({
+        info: { id: 'shellycamera-6ca613788571', mac: '6CA613788571', gen: 3 },
+        password: 'secret',
+        status: {
+          'camera:0': { id: 0, arm: true, privacy: false, motion: false, streams: 1 },
+          sys: {},
+        },
+        storageItems: [RECORDING],
+        files: { [RECORDING.thumbnail_url]: JPEG },
+      });
+      devices.push(device);
+      return device;
+    }
+
+    it('publishes the motion at once, and the recording thumbnail when the clip is ready', async () => {
+      const device = await startCamera();
+      const { telemetry, published, gladysDevice } = engineFor(device, {
+        device_password: 'secret',
+      });
+      await telemetry.refreshValues();
+      await waitFor(() => telemetry.wsHub.isLive('shellycamera-6ca613788571'));
+      published.length = 0;
+
+      // The motion, with the early picture the camera never lists on its own.
+      device.push(mediaReady('01a23c3b-018b-7f69-b98e-275643fb999b', 'image/jpeg'), 'NotifyEvent');
+      device.push({ 'camera:0': { motion: true } });
+      const motionId = featureId(device, 'camera:0:motion');
+      await waitFor(() => published.some((s) => s.device_feature_external_id === motionId));
+      // No lookup for a picture Storage.List will never show.
+      assert.ok(!published.some((s) => s.camera_image));
+      assert.deepEqual(device.fileDownloads, []);
+
+      // ~20 s later: the clip is complete, and so is its thumbnail.
+      device.push(mediaReady(RECORDING.media_id, 'video/mp4'), 'NotifyEvent');
+      const sent = await waitFor(() =>
+        published.find((s) => s.camera_image === gladysDevice.external_id),
+      );
+      assert.equal(sent.image, IMAGE);
+
+      // The widget's live view is that thumbnail, without a second download.
+      assert.equal(await telemetry.cameraImage(gladysDevice), IMAGE);
+      assert.deepEqual(device.fileDownloads, [RECORDING.thumbnail_url]);
+      assert.ok(!device.calls.some((call) => call.method === 'Camera.CaptureImage'));
+    });
+
+    it('serves the newest picture of the SD card before the first motion', async () => {
+      const device = await startCamera();
+      const { telemetry, gladysDevice } = engineFor(device, { device_password: 'secret' });
+
+      assert.equal(await telemetry.cameraImage(gladysDevice), IMAGE);
+      assert.ok(!device.calls.some((call) => call.method === 'Camera.CaptureImage'));
+    });
   });
 
   it('turns a button pushed on the device into a button state and a scene event', async () => {

@@ -1097,6 +1097,65 @@ function contactSpecs(id) {
 }
 
 /**
+ * Build the specs of a `camera:N` component (Shelly Cam S1CM): the motion
+ * detection, and the two runtime switches `Camera.Set` writes — `arm` (motion
+ * triggers recordings and alerts) and `privacy` (the camera stops filming).
+ * Both switches live in `Camera.GetStatus`, not in the config.
+ * @param {number} id component index
+ * @returns {object[]} the feature specs
+ */
+function cameraSpecs(id) {
+  const toggle = (field, nameKey) => ({
+    key: `${COMPONENT.CAMERA}:${id}:${field}`,
+    nameKey,
+    category: DEVICE_FEATURE_CATEGORIES.SWITCH,
+    type: DEVICE_FEATURE_TYPES.SWITCH.BINARY,
+    min: 0,
+    max: 1,
+    read_only: false,
+    has_feedback: true,
+    required: field,
+    read: (status) => (typeof status[field] === 'boolean' ? (status[field] ? 1 : 0) : undefined),
+  });
+  return [
+    toggle('arm', 'arm'),
+    toggle('privacy', 'privacy'),
+    {
+      // Makes the device a Gladys camera (dashboard widget, "send camera
+      // image" scene action). It never carries a state: the picture travels
+      // through `publishCameraImage` / `onGetImage`, see cameraMedia.js.
+      key: `${COMPONENT.CAMERA}:${id}:image`,
+      nameKey: 'camera',
+      category: DEVICE_FEATURE_CATEGORIES.CAMERA,
+      type: DEVICE_FEATURE_TYPES.CAMERA.IMAGE,
+      min: 0,
+      max: 0,
+      keep_history: false,
+      // `id` is in every full status, never in a partial push: the feature is
+      // declared at discovery and the push path, which has nothing to read
+      // here anyway, does not even see it.
+      required: 'id',
+      read: () => undefined,
+    },
+    {
+      key: `${COMPONENT.CAMERA}:${id}:motion`,
+      realtime: true,
+      // A motion pulse lasts ~3 s on an S1CM: inside one real-time window, so
+      // coalescing would keep only the trailing `false` and lose the motion.
+      // Published on arrival instead, see `pulse` in telemetry.js.
+      pulse: true,
+      nameKey: 'motion',
+      category: DEVICE_FEATURE_CATEGORIES.MOTION_SENSOR,
+      type: DEVICE_FEATURE_TYPES.SENSOR.BINARY,
+      min: 0,
+      max: 1,
+      required: 'motion',
+      read: (status) => (typeof status.motion === 'boolean' ? (status.motion ? 1 : 0) : undefined),
+    },
+  ];
+}
+
+/**
  * Build the spec of an `illuminance:N` component.
  * @param {number} id component index
  * @returns {object[]} the feature specs
@@ -1139,6 +1198,7 @@ const SPEC_BUILDERS = {
   [COMPONENT.SMOKE]: (id) => alarmSpecs(COMPONENT.SMOKE, id),
   [COMPONENT.CONTACT]: contactSpecs,
   [COMPONENT.ILLUMINANCE]: illuminanceSpecs,
+  [COMPONENT.CAMERA]: cameraSpecs,
 };
 
 /**
@@ -1228,6 +1288,6 @@ export function toGladysFeature(spec, featureExternalId, deviceSelector) {
     max: spec.max,
     read_only: spec.read_only !== false,
     has_feedback: spec.has_feedback === true,
-    keep_history: true,
+    keep_history: spec.keep_history !== false,
   };
 }

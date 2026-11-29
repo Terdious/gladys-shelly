@@ -220,6 +220,7 @@ after this version works as long as it speaks the same vocabulary.
 | `flood:N`, `smoke:N`          | Water leak, smoke (Gen1 Flood and Smoke, Gen2+ equivalents)                                                                                                                                                                                                                                            |
 | `contact:N`, `illuminance:N`  | Door/window opening (closed / open) and illuminance (lux) of a Gen1 Door/Window                                                                                                                                                                                                                        |
 | `number:N` / `boolean:N`      | Virtual components of "Powered by Shelly" devices (LinkedGo ST1820…): thermostat setpoint (controllable, clamped to the device range and step), room temperature (°C), humidity (%), on/off options such as "Enable thermostat" or "Child lock" (controllable when the device allows it), relay status |
+| `camera:N`                    | Shelly Cam (S1CM): motion (real time), Arm and Privacy mode (controllable), camera image — see [Cameras](#cameras)                                                                                                                                                                                     |
 
 Hardware validated against real payloads: **Shelly Pro 3EM**, **Shelly Pro
 4PM**, **Shelly Pro 3**, **Shelly Plus 2PM**, **Shelly Plus Plug S** and the
@@ -282,6 +283,64 @@ What an input becomes depends on its **mode** in the Shelly app:
 
 Changed the mode of an input in the Shelly app? Run a discovery again and click
 **Update** on the device.
+
+### Cameras
+
+A Shelly camera (validated on a **Shelly Cam, S1CM**) becomes one Gladys device
+with four features:
+
+- **Motion**: a motion sensor, pushed in real time. A motion lasts about 3
+  seconds on the camera; it is published at once, so even a short one reaches
+  your scenes;
+- **Arm**: motion detection armed or disarmed (controllable). Disarmed, the
+  camera keeps filming but ignores motion;
+- **Privacy mode**: the camera stops filming altogether (controllable): no live
+  view, no recording;
+- **Camera**: the camera image, which is the **thumbnail of the last motion
+  recording**.
+
+**How the camera image works.** On a motion, the camera records a 20-second
+clip on its SD card, with a thumbnail. The thumbnail only exists once the clip
+is complete, **about 20 seconds after the motion**: the integration then
+downloads it (with the device password, if any) and sends it to Gladys. The
+dashboard camera widget and the chat ("show me the camera") get that same
+picture. Nothing is ever captured on request: the integration adds no file to
+the SD card and costs nothing between two motions.
+
+**A scene that sends the picture of a motion** has to account for those 20
+seconds:
+
+1. trigger: the camera's **Motion** becomes 1;
+2. **Send a message**: "Motion detected" — the instant alert;
+3. **Wait** 25 seconds;
+4. **Send camera image**: the Shelly camera.
+
+The **Camera** feature has no value of its own: inserted in a plain message,
+it gives an empty message. Use the **Send camera image** action.
+
+Requirements and limits: **motion recording must be enabled** on the camera,
+with an SD card (no recording, no thumbnail — Motion, Arm and Privacy mode work
+without it); a thumbnail over about **115 KB** is skipped with a line in the
+logs (Gladys accepts 150 KB per image once encoded); at most **12 images per
+minute** per camera. The video clips stay on the SD card: Gladys cannot receive
+a video.
+
+**For the live view, use the native Gladys RTSP camera integration**, which
+works fine next to this one:
+
+1. in the camera's web interface (`http://<camera-ip>/`), **RTSP & ONVIF**
+   section, enable **RTSP**;
+2. if you enabled a **password** on the camera, also enable **ONVIF** and set
+   an **ONVIF account**: Gladys uses ffmpeg, which cannot do the camera's own
+   login, and that account can watch video but not change settings;
+3. in Gladys, add an **RTSP camera** with
+   `rtsp://<user>:<password>@<camera-ip>/stream/0` (`/stream/1` is the
+   smaller secondary stream; Gladys scales every picture to 1280 px wide, so
+   the main stream gives the sharper result).
+
+Gladys grabs a picture from an RTSP camera on a schedule (once a minute by
+default), with or without a widget: keep the **Shelly camera** in your motion
+scenes, whose picture is the one of the motion.
 
 ### The neutral current
 

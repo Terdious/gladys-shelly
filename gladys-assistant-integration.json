@@ -3,17 +3,17 @@
   "type": "device",
   "name": "Shelly",
   "description": {
-    "en": "Connect your Shelly devices (relays, plugs, meters, shutters, lights) to Gladys, locally.",
-    "fr": "Connectez vos Shelly (relais, prises, compteurs, volets, lumières) à Gladys, en local.",
-    "de": "Verbinde deine Shelly-Geräte (Relais, Stecker, Zähler, Rollläden, Lichter) lokal mit Gladys.",
-    "es": "Conecte sus Shelly (relés, enchufes, medidores, persianas, luces) a Gladys, en local."
+    "en": "Connect your Shelly devices (relays, plugs, meters, shutters, lights, cameras) to Gladys, locally.",
+    "fr": "Connectez vos Shelly (relais, prises, compteurs, volets, lumières, caméras) à Gladys, en local.",
+    "de": "Verbinde deine Shelly (Relais, Stecker, Zähler, Rollläden, Lichter, Kameras) lokal mit Gladys.",
+    "es": "Conecte sus Shelly (relés, enchufes, medidores, persianas, luces, cámaras) a Gladys, en local."
   },
   "version": "1.4.1",
   "docker_image": "ghcr.io/terdious/gladys-shelly:1.4.1",
   "gladys_version": ">=5.1.0",
   "cover_image": "https://raw.githubusercontent.com/Terdious/gladys-shelly/master/cover.png",
   "transports": ["local", "cloud"],
-  "categories": ["energy", "lighting"],
+  "categories": ["energy", "lighting", "security"],
   "network_discovery": [
     {
       "type": "mdns",
