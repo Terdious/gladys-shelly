@@ -118,6 +118,9 @@ Priority order.
   `/device/relay/roller/settings/topos`, `/device/light/control`).
 - **Bench validation** of the virtual components (#12, merged in 1.2.0) on the
   LinkedGo ST1820, and of #9 / #7 on real Gen1 sleepy devices.
+- **Shelly cameras**, beyond the S1CM thumbnail flow: a "recording ready"
+  scene trigger (exact picture without a fixed wait, link to the clip), and
+  the behaviour of other camera models.
 - Analog inputs (no matching Gladys category yet), the
   `energy_meter` widget's daily energy (needs midnight snapshots in `/data`).
 
@@ -133,7 +136,8 @@ its history. These are contracts, not implementation details.
   e.g. `…:switch:0:binary`, `…:em:0:l1_active_power`,
   `…:emdata:0:total_energy`, `…:cover:0:state`, `…:cover:0:position`,
   `…:light:0:brightness`, `…:rgbw:0:color`, `…:cct:0:temperature`,
-  `…:input:0:binary` / `:button` / `:counter`.
+  `…:input:0:binary` / `:button` / `:counter`, `…:camera:0:motion` / `:arm` /
+  `:privacy` / `:image`.
 - Manifest keys, stored in users' scenes and dashboards: actions
   `fleet_diagnostic`, `test_device`; scene triggers `input_event`,
   `device_reachability_changed`; scene actions `turn_on_for`, `reboot`; widgets

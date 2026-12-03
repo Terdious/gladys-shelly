@@ -230,6 +230,7 @@ vocabulaire.
 | `flood:N`, `smoke:N`          | Fuite d'eau, fumée (Flood et Smoke Gen1, équivalents Gen2+)                                                                                                                                                                                                                                                                        |
 | `contact:N`, `illuminance:N`  | Ouverture porte/fenêtre (fermé / ouvert) et luminosité (lux) d'un Door/Window Gen1                                                                                                                                                                                                                                                 |
 | `number:N` / `boolean:N`      | Composants virtuels des appareils « Powered by Shelly » (LinkedGo ST1820…) : consigne du thermostat (pilotable, bornée à la plage et au pas de l'appareil), température (°C) et humidité (%) de la pièce, options marche/arrêt comme « Enable thermostat » ou « Child lock » (pilotables si l'appareil l'autorise), état du relais |
+| `camera:N`                    | Shelly Cam (S1CM) : mouvement (temps réel), armement et mode privé (pilotables), image de caméra — voir [Caméras](#caméras)                                                                                                                                                                                                        |
 
 Matériel validé sur des payloads réels : **Shelly Pro 3EM**, **Shelly Pro
 4PM**, **Shelly Pro 3**, **Shelly Plus 2PM**, **Shelly Plus Plug S** et le
@@ -295,6 +296,68 @@ Ce que devient une entrée dépend de son **mode** dans l'application Shelly :
 
 Vous avez changé le mode d'une entrée dans l'application Shelly ? Relancez une
 découverte et cliquez sur **Mettre à jour** sur l'appareil.
+
+### Caméras
+
+Une caméra Shelly (validée sur une **Shelly Cam, S1CM**) devient un appareil
+Gladys avec quatre fonctionnalités :
+
+- **Mouvement** : un capteur de mouvement, remonté en temps réel. Un mouvement
+  dure environ 3 secondes sur la caméra ; il est publié immédiatement, donc
+  même un mouvement bref atteint vos scènes ;
+- **Armement** : détection de mouvement armée ou désarmée (pilotable).
+  Désarmée, la caméra continue de filmer mais ignore les mouvements ;
+- **Mode privé** : la caméra arrête complètement de filmer (pilotable) : ni
+  vue en direct, ni enregistrement ;
+- **Caméra** : l'image de la caméra, qui est la **vignette du dernier
+  enregistrement de mouvement**.
+
+**Comment fonctionne l'image.** Lors d'un mouvement, la caméra enregistre un
+clip de 20 secondes sur sa carte SD, avec une vignette. La vignette n'existe
+qu'une fois le clip terminé, **environ 20 secondes après le mouvement** :
+l'intégration la télécharge alors (avec le mot de passe de l'appareil, s'il y
+en a un) et l'envoie à Gladys. Le widget caméra du tableau de bord et le chat
+(« montre-moi la caméra ») reçoivent cette même image. Rien n'est jamais
+capturé à la demande : l'intégration n'ajoute aucun fichier sur la carte SD et
+ne coûte rien entre deux mouvements.
+
+**Une scène qui envoie l'image d'un mouvement** doit tenir compte de ces 20
+secondes :
+
+1. déclencheur : le **Mouvement** de la caméra passe à 1 ;
+2. **Envoyer un message** : « Mouvement détecté » — l'alerte immédiate ;
+3. **Attendre** 25 secondes ;
+4. **Envoyer une image de caméra** : la caméra Shelly.
+
+La fonctionnalité **Caméra** n'a pas de valeur propre : insérée dans un
+message texte, elle donne un message vide. Utilisez l'action **Envoyer une
+image de caméra**.
+
+Conditions et limites : **l'enregistrement sur mouvement doit être activé**
+sur la caméra, avec une carte SD (sans enregistrement, pas de vignette —
+Mouvement, Armement et Mode privé fonctionnent sans) ; une vignette de plus
+d'environ **115 Ko** est ignorée avec une ligne dans les logs (Gladys accepte
+150 Ko par image une fois encodée) ; au plus **12 images par minute** et par
+caméra. Les clips vidéo restent sur la carte SD : Gladys ne peut pas recevoir
+de vidéo.
+
+**Pour la vue en direct, utilisez l'intégration native Caméra RTSP de
+Gladys**, qui fonctionne très bien à côté de celle-ci :
+
+1. dans l'interface web de la caméra (`http://<ip-camera>/`), section
+   **RTSP & ONVIF**, activez **RTSP** ;
+2. si vous avez activé un **mot de passe** sur la caméra, activez aussi
+   **ONVIF** et définissez un **compte ONVIF** : Gladys utilise ffmpeg, qui ne
+   sait pas faire l'authentification propre de la caméra, et ce compte peut
+   regarder la vidéo mais pas modifier les réglages ;
+3. dans Gladys, ajoutez une **caméra RTSP** avec
+   `rtsp://<utilisateur>:<mot-de-passe>@<ip-camera>/stream/0` (`/stream/1`
+   est le flux secondaire, plus petit ; Gladys met chaque image à 1280 px de
+   large, le flux principal donne donc le résultat le plus net).
+
+Gladys capture une image d'une caméra RTSP à intervalle régulier (une fois par
+minute par défaut), avec ou sans widget : gardez la **caméra Shelly** dans vos
+scènes de mouvement, son image est celle du mouvement.
 
 ### Le courant de neutre
 

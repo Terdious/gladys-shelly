@@ -142,7 +142,7 @@ export function buildDigestHeader({
  * @param {string} [options.password] device password
  * @param {typeof fetch} [options.fetchImpl] fetch implementation (tests)
  * @param {number} [options.timeoutMs] per-call timeout
- * @returns {{call: (method: string, params?: object) => Promise<object>, host: string}} the client
+ * @returns {{call: (method: string, params?: object) => Promise<object>, download: (path: string) => Promise<Buffer>, host: string}} the client
  */
 export function createRpcClient({
   host,
@@ -161,55 +161,51 @@ export function createRpcClient({
   let requestId = 0;
 
   /**
-   * Perform one HTTP POST on /rpc, optionally authenticated.
-   * @param {string} body serialized JSON-RPC request
+   * Perform one HTTP request on the device, optionally authenticated.
+   * @param {string} httpMethod `POST` for RPC, `GET` for a file
+   * @param {string} path request path, e.g. `/rpc` or a `/storage/...` file
+   * @param {string} [body] request body
    * @param {boolean} withAuth whether to attach the Authorization header
    * @returns {Promise<Response>} the raw response
    */
-  async function post(body, withAuth) {
-    const headers = { 'Content-Type': 'application/json' };
+  async function send(httpMethod, path, body, withAuth) {
+    const headers = body === undefined ? {} : { 'Content-Type': 'application/json' };
     if (withAuth && challenge) {
       nonceCount += 1;
       headers.Authorization = buildDigestHeader({
         challenge,
         username,
         password,
-        method: 'POST',
-        uri,
+        method: httpMethod,
+        uri: path,
         nc: nonceCount,
       });
     }
     // AbortSignal.timeout keeps a dead device from stalling the whole poll
     // cycle: without it a silently dropped TCP connection hangs until the OS
     // gives up, minutes later.
-    return fetchImpl(`${baseUrl}${uri}`, {
-      method: 'POST',
+    return fetchImpl(`${baseUrl}${path}`, {
+      method: httpMethod,
       headers,
-      body,
+      ...(body === undefined ? {} : { body }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
   /**
-   * Call one RPC method on the device.
-   * @param {string} method RPC method name, e.g. `Shelly.GetStatus`
-   * @param {object} [params] method parameters
-   * @returns {Promise<object>} the `result` payload
+   * Send a request, answering the digest challenge of an authenticated
+   * device. Resolves with the final response once it is not a 401.
+   * @param {string} httpMethod HTTP method
+   * @param {string} path request path
+   * @param {string} [body] request body
+   * @returns {Promise<Response>} the response
    */
-  async function call(method, params = undefined) {
-    requestId += 1;
-    const body = JSON.stringify({
-      id: requestId,
-      src: 'gladys',
-      method,
-      ...(params ? { params } : {}),
-    });
-
+  async function authenticated(httpMethod, path, body) {
     let response;
     try {
       // Reuse a challenge we already hold: authenticated devices answer the
       // very first call with a 401, and every later call in one round trip.
-      response = await post(body, challenge !== null);
+      response = await send(httpMethod, path, body, challenge !== null);
     } catch (err) {
       throw new ShellyConnectionError(`${host}: ${err.message}`);
     }
@@ -232,7 +228,7 @@ export function createRpcClient({
         nonceCount = 0;
       }
       try {
-        response = await post(body, true);
+        response = await send(httpMethod, path, body, true);
       } catch (err) {
         throw new ShellyConnectionError(`${host}: ${err.message}`);
       }
@@ -247,6 +243,25 @@ export function createRpcClient({
     if (!response.ok) {
       throw new ShellyConnectionError(`${host}: HTTP ${response.status}`);
     }
+    return response;
+  }
+
+  /**
+   * Call one RPC method on the device.
+   * @param {string} method RPC method name, e.g. `Shelly.GetStatus`
+   * @param {object} [params] method parameters
+   * @returns {Promise<object>} the `result` payload
+   */
+  async function call(method, params = undefined) {
+    requestId += 1;
+    const body = JSON.stringify({
+      id: requestId,
+      src: 'gladys',
+      method,
+      ...(params ? { params } : {}),
+    });
+
+    const response = await authenticated('POST', uri, body);
 
     let payload;
     try {
@@ -261,7 +276,25 @@ export function createRpcClient({
     return payload ? payload.result : undefined;
   }
 
-  return { call, host };
+  /**
+   * Download a file the device serves (a camera recording or thumbnail under
+   * `/storage/...`), with the same authentication as the RPC calls.
+   * @param {string} path absolute path on the device, starting with `/`
+   * @returns {Promise<Buffer>} the file content
+   */
+  async function download(path) {
+    if (typeof path !== 'string' || !path.startsWith('/')) {
+      throw new Error(`${host}: invalid file path ${path}`);
+    }
+    const response = await authenticated('GET', path);
+    try {
+      return Buffer.from(await response.arrayBuffer());
+    } catch (err) {
+      throw new ShellyConnectionError(`${host}: download of ${path} failed (${err.message})`);
+    }
+  }
+
+  return { call, download, host };
 }
 
 /**

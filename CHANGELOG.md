@@ -10,6 +10,19 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+### Added
+
+- **Shelly cameras** (Shelly Cam S1CM): a camera becomes one Gladys device with
+  a **Motion** sensor (real time, published as it arrives so a ~3 s motion is
+  never merged away), **Arm** and **Privacy mode** switches
+  (`Camera.Set`) and a **camera image**: the thumbnail of the last motion
+  recording, sent to Gladys when the clip is complete (~20 s after the motion)
+  and served to the dashboard widget and the chat. Nothing is captured on
+  request, so no file is added to the SD card. The live view stays with the
+  native Gladys RTSP camera integration; the docs explain the setup, including
+  the ONVIF account ffmpeg needs on a password-protected camera.
+- Catalog category **security**; "cameras" in the catalog description.
+
 ## [1.4.1] - 2026-10-19
 
 ### Fixed

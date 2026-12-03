@@ -61,6 +61,17 @@ export function buildCommand({ family, index, suffix }, value) {
     };
   }
 
+  // Shelly Cam: `arm` and `privacy` are runtime switches of `Camera.Set`. No
+  // Gen1 or cloud spelling: the camera is a local Gen2+ RPC device only.
+  if (family === COMPONENT.CAMERA && (suffix === 'arm' || suffix === 'privacy')) {
+    const on = Number(value) === 1;
+    return {
+      rpc: { method: 'Camera.Set', params: { id, [suffix]: on } },
+      state: on ? 1 : 0,
+      label: `${suffix} ${on ? 'on' : 'off'}`,
+    };
+  }
+
   if (family === COMPONENT.COVER && suffix === 'state') {
     const direction = Math.sign(Number(value));
     if (!Number.isFinite(direction)) {

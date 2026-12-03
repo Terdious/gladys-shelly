@@ -46,6 +46,10 @@ export const FEATURE_NAMES = {
     smoke: 'Smoke',
     opening: 'Opening',
     illuminance: 'Illuminance',
+    motion: 'Motion',
+    arm: 'Arm',
+    privacy: 'Privacy mode',
+    camera: 'Camera',
   },
   fr: {
     white: 'Blanc',
@@ -77,6 +81,10 @@ export const FEATURE_NAMES = {
     smoke: 'Fumée',
     opening: 'Ouverture',
     illuminance: 'Luminosité ambiante',
+    motion: 'Mouvement',
+    arm: 'Armement',
+    privacy: 'Mode privé',
+    camera: 'Caméra',
   },
   de: {
     white: 'Weiß',
@@ -108,6 +116,10 @@ export const FEATURE_NAMES = {
     smoke: 'Rauch',
     opening: 'Öffnung',
     illuminance: 'Beleuchtungsstärke',
+    motion: 'Bewegung',
+    arm: 'Scharfschaltung',
+    privacy: 'Privatsphäre-Modus',
+    camera: 'Kamera',
   },
   es: {
     white: 'Blanco',
@@ -139,6 +151,10 @@ export const FEATURE_NAMES = {
     smoke: 'Humo',
     opening: 'Apertura',
     illuminance: 'Iluminancia',
+    motion: 'Movimiento',
+    arm: 'Armado',
+    privacy: 'Modo privacidad',
+    camera: 'Cámara',
   },
 };
 

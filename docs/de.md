@@ -223,6 +223,7 @@ Vokabular spricht.
 | `flood:N`, `smoke:N`          | Wasserleck, Rauch (Gen1 Flood und Smoke, Gen2+-Entsprechungen)                                                                                                                                                      |
 | `contact:N`, `illuminance:N`  | Tür-/Fensteröffnung (geschlossen / offen) und Helligkeit (Lux) eines Gen1 Door/Window                                                                                                                               |
 | `number:N` / `boolean:N`      | Virtuelle Komponenten von „Powered by Shelly“-Geräten (LinkedGo ST1820…): Thermostat-Sollwert (steuerbar, auf Bereich und Schritt des Geräts begrenzt), Raumtemperatur (°C), Luftfeuchtigkeit (%), Ein/Aus-Optionen |
+| `camera:N`                    | Shelly Cam (S1CM): Bewegung (Echtzeit), Scharfschaltung und Privatsphäre-Modus (steuerbar), Kamerabild — siehe [Kameras](#kameras)                                                                                  |
 
 Mit echten Daten geprüfte Hardware: **Shelly Pro 3EM**, **Shelly Pro 4PM**,
 **Shelly Pro 3**, **Shelly Plus 2PM**, **Shelly Plus Plug S** und der **Gen1
@@ -278,6 +279,68 @@ Was aus einem Eingang wird, hängt von seinem **Modus** in der Shelly-App ab:
 
 Modus eines Eingangs in der Shelly-App geändert? Starte eine neue Erkennung und
 klicke beim Gerät auf **Aktualisieren**.
+
+### Kameras
+
+Eine Shelly-Kamera (geprüft mit einer **Shelly Cam, S1CM**) wird zu einem
+Gladys-Gerät mit vier Funktionen:
+
+- **Bewegung**: ein Bewegungsmelder, in Echtzeit gemeldet. Eine Bewegung dauert
+  auf der Kamera etwa 3 Sekunden; sie wird sofort veröffentlicht, sodass auch
+  eine kurze Bewegung deine Szenen erreicht;
+- **Scharfschaltung**: Bewegungserkennung scharf oder unscharf (steuerbar).
+  Unscharf filmt die Kamera weiter, ignoriert aber Bewegungen;
+- **Privatsphäre-Modus**: die Kamera hört ganz auf zu filmen (steuerbar): kein
+  Livebild, keine Aufnahme;
+- **Kamera**: das Kamerabild, nämlich das **Vorschaubild der letzten
+  Bewegungsaufnahme**.
+
+**So funktioniert das Kamerabild.** Bei einer Bewegung nimmt die Kamera einen
+20-Sekunden-Clip auf ihrer SD-Karte auf, mit einem Vorschaubild. Das
+Vorschaubild gibt es erst, wenn der Clip fertig ist, **etwa 20 Sekunden nach
+der Bewegung**: Dann lädt die Integration es herunter (mit dem Gerätepasswort,
+falls gesetzt) und sendet es an Gladys. Das Kamera-Widget des Dashboards und
+der Chat („zeig mir die Kamera“) erhalten dasselbe Bild. Es wird nie auf
+Anfrage aufgenommen: Die Integration legt keine Datei auf der SD-Karte an und
+kostet zwischen zwei Bewegungen nichts.
+
+**Eine Szene, die das Bild einer Bewegung sendet**, muss diese 20 Sekunden
+berücksichtigen:
+
+1. Auslöser: die **Bewegung** der Kamera wird 1;
+2. **Nachricht senden**: „Bewegung erkannt“ — der sofortige Alarm;
+3. **Warten**: 25 Sekunden;
+4. **Kamerabild senden**: die Shelly-Kamera.
+
+Die Funktion **Kamera** hat keinen eigenen Wert: In eine Textnachricht
+eingefügt, ergibt sie eine leere Nachricht. Verwende die Aktion **Kamerabild
+senden**.
+
+Voraussetzungen und Grenzen: **Die Bewegungsaufnahme muss aktiviert sein**,
+mit einer SD-Karte (ohne Aufnahme kein Vorschaubild — Bewegung,
+Scharfschaltung und Privatsphäre-Modus funktionieren ohne); ein Vorschaubild
+über etwa **115 KB** wird mit einem Hinweis in den Logs übersprungen (Gladys
+nimmt 150 KB pro Bild in kodierter Form an); höchstens **12 Bilder pro
+Minute** und Kamera. Die Videoclips bleiben auf der SD-Karte: Gladys kann kein
+Video empfangen.
+
+**Für das Livebild nutze die native RTSP-Kamera-Integration von Gladys**, die
+problemlos neben dieser läuft:
+
+1. in der Weboberfläche der Kamera (`http://<kamera-ip>/`), Bereich
+   **RTSP & ONVIF**, **RTSP** aktivieren;
+2. wenn du ein **Passwort** an der Kamera gesetzt hast, auch **ONVIF**
+   aktivieren und ein **ONVIF-Konto** anlegen: Gladys nutzt ffmpeg, das die
+   eigene Anmeldung der Kamera nicht beherrscht, und dieses Konto darf Video
+   ansehen, aber keine Einstellungen ändern;
+3. in Gladys eine **RTSP-Kamera** hinzufügen mit
+   `rtsp://<benutzer>:<passwort>@<kamera-ip>/stream/0` (`/stream/1` ist der
+   kleinere Zweitstream; Gladys skaliert jedes Bild auf 1280 px Breite, daher
+   liefert der Hauptstream das schärfere Ergebnis).
+
+Gladys holt ein Bild einer RTSP-Kamera in festen Abständen (standardmäßig
+einmal pro Minute), mit oder ohne Widget: Verwende in Bewegungsszenen weiter
+die **Shelly-Kamera**, deren Bild das der Bewegung ist.
 
 ### Der Neutralleiterstrom
 

@@ -50,7 +50,8 @@ import {
   STATE_KEEP_ALIVE_MS,
   TRANSPORT_MESSAGES,
 } from './constants.js';
-import { buildStates, readShellyId, staleFeatures } from './deviceMapping.js';
+import { fetchThumbnail } from './cameraMedia.js';
+import { buildStates, readHost, readShellyId, staleFeatures } from './deviceMapping.js';
 import { BUTTON_EVENT_VALUES, buildFeatureSpecs, GEN1_INPUT_EVENTS } from './features.js';
 import { buildTargets, discoverDevices, publishDiscovered } from './discovery.js';
 import { createMqttHub } from './mqttHub.js';
@@ -133,6 +134,9 @@ const EVENT_DEDUP_MS = 10000;
 /** How often a live (pushing) device is still polled, as a safety net, in ms. */
 const LIVE_SAFETY_NET_MS = 5 * 60 * 1000;
 
+/** Gladys accepts 12 camera images per minute per device. */
+const CAMERA_IMAGES_PER_MINUTE = 12;
+
 /**
  * Split an array into chunks of at most `size` items.
  * @template T
@@ -180,6 +184,14 @@ export function createTelemetry({
   const lastPolledAt = new Map();
   /** Freshest pushed value per device: Map<shellyId, Map<featureExternalId, {state, fast}>>. */
   const pushBuffer = new Map();
+  /** Serializes the pulse publications (camera motion), so edges keep their order. */
+  let pulseChain = Promise.resolve();
+  /** Last camera image sent to Gladys per Shelly id: the widget's live view. */
+  const lastCameraImage = new Map();
+  /** Thumbnail download in flight per Shelly id: a widget request waits for it. */
+  const thumbnailInFlight = new Map();
+  /** Camera images published in the last minute per Shelly id (Gladys: 12/min). */
+  const cameraImageTimestamps = new Map();
   /** Timestamps of the states published in the last minute, for the budget guard. */
   let publishTimestamps = [];
   let lastRateWarningAt = 0;
@@ -351,6 +363,14 @@ export function createTelemetry({
       if (typeof value !== 'number' || !Number.isFinite(value)) {
         return;
       }
+      if (spec.pulse) {
+        // A short-lived value (camera motion) would be coalesced away: its
+        // rising and falling edges both land inside one real-time window.
+        const featureExternalId = externalIds.feature(spec.key);
+        buffered.delete(featureExternalId);
+        publishPulse(featureExternalId, value);
+        return;
+      }
       buffered.set(externalIds.feature(spec.key), {
         state: value,
         // Two kinds of value earn the real-time lane: the ones whose latency a
@@ -365,6 +385,141 @@ export function createTelemetry({
       pushBuffer.set(shellyId, buffered);
       scheduleFastFlush();
     }
+  }
+
+  /**
+   * Publish a pulse value (camera motion) the moment it is pushed, bypassing
+   * the real-time window. Pulses are chained so a `1` and the `0` that follows
+   * it seconds later reach Gladys in order, and deduplicated at send time so a
+   * repeated value costs nothing. Edges are rare (a camera reports one motion
+   * every few seconds at most), so this cannot threaten the state budget.
+   *
+   * @param {string} featureExternalId the feature external id
+   * @param {number} value the pushed value
+   */
+  function publishPulse(featureExternalId, value) {
+    pulseChain = pulseChain
+      .then(async () => {
+        const timestamp = now();
+        if (!shouldPublish(featureExternalId, value, timestamp)) {
+          return;
+        }
+        realtimePublished += await publishStates(
+          [{ device_feature_external_id: featureExternalId, state: value }],
+          timestamp,
+        );
+      })
+      .catch((err) => logger.warn(`Pulse state not published: ${err.message}`));
+  }
+
+  /**
+   * The Gladys device of a Shelly id, with the address to reach it.
+   * @param {string} shellyId the Shelly device id
+   * @returns {{device: object, host: string}|undefined} the device, if created
+   */
+  function createdDevice(shellyId) {
+    const externalId = gladys.externalIds(DEVICE_TYPE, shellyId).device;
+    const device = (gladys.devices || []).find((d) => d.external_id === externalId);
+    const host = device ? readHost(device) : undefined;
+    return device && host ? { device, host } : undefined;
+  }
+
+  /**
+   * Send a camera image to Gladys, within its 12 images/minute per device.
+   * The image is remembered either way: it is the widget's live view.
+   * @param {string} shellyId the Shelly device id
+   * @param {string} image the `image/jpg;base64,...` string
+   * @returns {Promise<void>} resolves once published (or skipped)
+   */
+  async function publishCameraImage(shellyId, image) {
+    lastCameraImage.set(shellyId, image);
+    if (typeof gladys.publishCameraImage !== 'function') {
+      return;
+    }
+    const timestamp = now();
+    const recent = (cameraImageTimestamps.get(shellyId) || []).filter(
+      (at) => timestamp - at < 60000,
+    );
+    if (recent.length >= CAMERA_IMAGES_PER_MINUTE) {
+      logger.info(`${shellyId}: camera image not sent, ${CAMERA_IMAGES_PER_MINUTE}/min reached`);
+      cameraImageTimestamps.set(shellyId, recent);
+      return;
+    }
+    recent.push(timestamp);
+    cameraImageTimestamps.set(shellyId, recent);
+    await gladys.publishCameraImage(gladys.externalIds(DEVICE_TYPE, shellyId).device, image);
+  }
+
+  /**
+   * A camera finished a motion recording (`media_ready`, `video/mp4`): send
+   * its thumbnail to Gladys.
+   *
+   * Not the earlier `image/jpeg` event of the same motion: on an S1CM that
+   * picture is never listed by `Storage.List` on its own. It only appears as
+   * the `thumbnail_url` of the recording, once the clip is complete (~20 s
+   * after the motion), under the recording's `media_id` — the one this event
+   * carries.
+   *
+   * @param {string} shellyId the Shelly device id
+   * @param {number} cameraId the `camera:N` index
+   * @param {string} mediaId the `media_id` of the recording
+   */
+  function handleRecordingReady(shellyId, cameraId, mediaId) {
+    const created = createdDevice(shellyId);
+    if (!created || typeof client.rpcFor !== 'function') {
+      return;
+    }
+    const job = (async () => {
+      const result = await fetchThumbnail(client.rpcFor(shellyId, created.host), {
+        cameraId,
+        mediaId,
+      });
+      if (!result.image) {
+        logger.warn(`${shellyId}: recording thumbnail not sent to Gladys: ${result.reason}`);
+        return;
+      }
+      await publishCameraImage(shellyId, result.image);
+      logger.info(`${shellyId}: recording thumbnail sent to Gladys`);
+    })()
+      .catch((err) => logger.warn(`${shellyId}: recording thumbnail failed: ${err.message}`))
+      .finally(() => {
+        if (thumbnailInFlight.get(shellyId) === job) {
+          thumbnailInFlight.delete(shellyId);
+        }
+      });
+    thumbnailInFlight.set(shellyId, job);
+  }
+
+  /**
+   * The image Gladys asks for (dashboard widget, chat): the last thumbnail.
+   * Nothing is captured, so nothing is added to the SD card. After a restart,
+   * before the first motion, the newest picture on the card stands in.
+   * @param {object} device the Gladys device
+   * @returns {Promise<string>} the `image/jpg;base64,...` string
+   */
+  async function cameraImage(device) {
+    const shellyId = readShellyId(device);
+    if (!shellyId) {
+      throw new Error(`Cannot resolve the Shelly id of device ${device?.external_id}`);
+    }
+    const pending = thumbnailInFlight.get(shellyId);
+    if (pending) {
+      await pending;
+    }
+    const cached = lastCameraImage.get(shellyId);
+    if (cached) {
+      return cached;
+    }
+    const host = readHost(device);
+    if (!host) {
+      throw new Error(`${shellyId}: no address known for this camera`);
+    }
+    const result = await fetchThumbnail(client.rpcFor(shellyId, host));
+    if (!result.image) {
+      throw new Error(`${shellyId}: no camera image yet (${result.reason})`);
+    }
+    lastCameraImage.set(shellyId, result.image);
+    return result.image;
   }
 
   /**
@@ -441,6 +596,15 @@ export function createTelemetry({
     });
     const externalIds = gladys.externalIds(DEVICE_TYPE, shellyId);
     (events || []).forEach((event) => {
+      const camera = /^camera:(\d+)$/.exec(String(event?.component || ''));
+      if (camera && event.event === 'media_ready') {
+        const mediaKey = `${shellyId}|media|${event.media_id}`;
+        if (event.mime_type === 'video/mp4' && event.media_id && !recentEvents.has(mediaKey)) {
+          recentEvents.set(mediaKey, timestamp);
+          handleRecordingReady(shellyId, Number(camera[1]), event.media_id);
+        }
+        return;
+      }
       const value = BUTTON_EVENT_VALUES[event?.event];
       const match = /^input:(\d+)$/.exec(String(event?.component || ''));
       if (value === undefined || !match) {
@@ -1084,6 +1248,7 @@ export function createTelemetry({
     describeDevice,
     describeBudget,
     handleEvents,
+    cameraImage,
     /** Shelly ids whose last local read was refused for a wrong password. */
     authFailures: () => [...authFailures],
     // Exposed for the tests and the e2e wiring.

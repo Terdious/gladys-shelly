@@ -165,6 +165,13 @@ export function setupIntegration(gladys, { fetchImpl = fetch } = {}) {
     await setDeviceValue({ gladys, client }, { device, feature, value });
   });
 
+  // --- Camera: Gladys wants a picture (dashboard widget, chat) ---------------
+  // The last motion thumbnail: nothing is captured, so the SD card is left as
+  // the camera's own recordings made it. Older cores have no camera channel.
+  if (typeof gladys.onGetImage === 'function') {
+    gladys.onGetImage((device) => telemetry.cameraImage(device));
+  }
+
   // --- Poll: the Gladys scheduler asks to refresh one device -----------------
   // The integration runs its own global loop, so a poll request is just an
   // invitation to refresh sooner; refreshing everything is cheaper than
